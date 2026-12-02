@@ -1,231 +1,101 @@
-// Tiny spreadsheet
-import*as F from'node:fs'
-// Values: number | string | boolean | null (blank) | {e} error object.
-let er=c=>({e:c}),isE=v=>v!=null&&typeof v=='object'&&typeof v.e=='string',fin=x=>Number.isFinite(x)?x:er('#NUM!')
-let D=er('#DIV/0!'),V=er('#VALUE!'),R=er('#REF!'),Q=er('#NAME?'),A=er('#N/A'),U=er('#NUM!'),C=er('#CIRC!')
-let TR=/\s*(?:(\d+(?:\.\d+)?)|("(?:[^"]|"")*")|(\$?[A-Z]\$?[1-9]\d{0,2}(?::\$?[A-Z]\$?[1-9]\d{0,2})?)(?![A-Za-z0-9_.(])|([A-Za-z_][A-Za-z0-9_.]*)|(<>|<=|>=|[-+*/^&=<>%(),]))/y
-let LV={'^':5,'*':4,'/':4,'+':3,'-':3,'&':2,'=':1,'<>':1,'<':1,'>':1,'<=':1,'>=':1}
-// Nodes: [0,v] [2,c1,r1,c2,r2,single] [3,w] [4,op,a] [5,a] [6,op,a,b] [7,name,args]; parse returns [ast, singles, ranges].
-let PS,PG
-function parse(src){
-let ts=[],m;TR.lastIndex=0
-while(TR.lastIndex<src.length&&(m=TR.exec(src)))ts.push(m)
-let i=0,op=v=>ts[i]?.[5]==v,co=s=>[s.charCodeAt(0)-64,+s.slice(1)]
-PS=[];PG=[]
-function ex(mn){
-let a=una()
-while(ts[i]&&LV[ts[i][5]]>=mn){let o=ts[i++][5];a=[6,o,a,ex(LV[o]+1)]}
-return a
-}
-function prim(){
-let t=ts[i++]
-if(t[1])return[0,+t[1]]
-if(t[2])return[0,t[2].slice(1,-1).replaceAll('""','"')]
-if(t[3]){let[p,q=p]=t[3].replaceAll('$','').split(':').map(co),n=[2,Math.min(p[0],q[0]),Math.min(p[1],q[1]),Math.max(p[0],q[0]),Math.max(p[1],q[1]),p==q?1:0];(p==q?PS:PG).push(n);return n}
-if(t[4]){
-let w=t[4].toUpperCase()
-if(!op('('))return w=='TRUE'?[0,true]:w=='FALSE'?[0,false]:[3,w]
-let as=[];for(i++;!op(')');op(',')&&i++)as.push(ex(1))
-i++;return[7,w,as]
-}
-let e=ex(1);i++;return e
-}
-function una(){
-if(op('-')||op('+'))return[4,ts[i++][5],una()]
-let a=prim()
-while(op('%')){i++;a=[5,a]}
-return a
-}
-return[ex(1),PS,PG]
-}
-function run(text){
-let at=new Map(),fs=[]
-for(let ln of text.split('\n')){
-if(!ln)continue
-let[rf,tx]=ln.split('\t'),c=rf.charCodeAt(0)-64,r=+rf.slice(1),f=tx[0]=='='
-// Cell: [ref, c, r, isFormula, parseResult, value, deps]
-let cl=[rf,c,r,f,f?parse(tx.slice(1)):null,f?undefined:tx[0]=="'"?tx.slice(1):tx=='TRUE'?true:tx=='FALSE'?false:/^-?\d+(\.\d+)?$/.test(tx)?+tx:tx]
-at.set(r*32+c,cl)
-if(f)fs.push(cl)
-}
-for(let f of fs){
-let o=new Set()
-for(let g of f[4][1]){let h=at.get(g[2]*32+g[1]);if(h&&h[3])o.add(h)}
-for(let b of f[4][2])for(let g of fs)if(g[1]>=b[1]&&g[1]<=b[3]&&g[2]>=b[2]&&g[2]<=b[4])o.add(g)
-f[6]=[...o]
-}
-let circ=new Set()
-for(let f of fs){
-let sn=new Set(),st=[...f[6]]
-while(st.length){let w=st.pop();if(w==f){circ.add(f);break}if(!sn.has(w)){sn.add(w);st.push(...w[6])}}
-}
-function cv(c,r){
-let x=at.get(r*32+c)
-if(!x)return null
-if(!x[3])return x[5]
-if(circ.has(x))return C
-if(x[5]===undefined){let v=ev(x[4][0]);x[5]=v==null?0:v===undefined?V:v}
-return x[5]
-}
-let NR=/^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)\s*$/
-function tn(v){
-if(typeof v=='number')return v
-if(v==null)return 0
-if(isE(v))return v
-if(typeof v=='boolean')return v?1:0
-let m=NR.exec(v)
-return m==null?V:m[2]=='%'?+m[1]/100:+m[1]
-}
-function tt(v){
-if(typeof v=='string')return v
-if(v==null)return''
-if(isE(v))return v
-if(typeof v=='boolean')return v?'TRUE':'FALSE'
-return v==0?'0':String(Number(v.toPrecision(15)))
-}
-function tb(v){
-if(typeof v=='boolean')return v
-if(isE(v))return v
-if(v==null)return false
-if(typeof v=='number')return v!=0
-let u=v.toUpperCase()
-return u=='TRUE'?true:u=='FALSE'?false:V
-}
-let rk=v=>typeof v=='number'?0:typeof v=='string'?1:2
-function od(a,b){
-if(a==null||b==null){
-if(a==b)return 0
-let z=a==null?b:a,w=typeof z=='number'?0:typeof z=='string'?'':false
-if(a==null)a=w;else b=w
-}
-let x=rk(a),y=rk(b)
-if(x!=y)return x<y?-1:1
-if(x==1){let p=a.toLowerCase(),q=b.toLowerCase();return p<q?-1:p>q?1:0}
-return a<b?-1:a>b?1:0
-}
-let rect=n=>n[0]==2?n.slice(1,5):null
-function cells(q){let o=[];for(let r=q[1];r<=q[3];r++)for(let c=q[0];c<=q[2];c++)o.push(cv(c,r));return o}
-function nums(as){
-let o=[]
-for(let a of as){
-let q=rect(a)
-if(q)for(let v of cells(q)){if(isE(v))return v;if(typeof v=='number')o.push(v)}
-else{let v=tn(ev(a));if(isE(v))return v;o.push(v)}
-}
-return o
-}
-function lk(v,ls,t){
-let f=-1
-for(let k=0;k<ls.length;k++){
-let x=ls[k]
-if(x==null||v==null||isE(x)||isE(v)||rk(x)!=rk(v))continue
-let o=od(x,v)
-if(t==0){if(o==0)return k}
-else if(t==1?o<=0:o>=0)f=k
-else break
-}
-return f
-}
-let wh=v=>isE(v)?v:Math.trunc(v),we=a=>wh(tn(ev(a)))
-function ag(as,k){
-let xs=nums(as);if(isE(xs))return xs
-if(k<2){let s=0;for(let x of xs)s+=x;return k?xs.length?fin(s/xs.length):D:fin(s)}
-let m=xs.length?xs[0]:0;for(let x of xs)m=k==2?Math.min(m,x):Math.max(m,x);return m
-}
-function side(as,lf){
-let t=tt(ev(as[0]));if(isE(t))return t
-let n=as.length==2?we(as[1]):1
-if(isE(n))return n
-if(n<0)return V
-return lf?t.slice(0,n):n==0?'':t.slice(-n)
-}
-function dpart(as,k){
-let n=tn(ev(as[0]));if(isE(n))return n
-n=Math.floor(n)
-if(n<61||n>2958465)return U
-let d=new Date((n-25569)*864e5)
-return k==0?d.getUTCFullYear():k==1?d.getUTCMonth()+1:d.getUTCDate()
-}
-function vr(as){
-let v=ev(as[0]);if(isE(v))return v
-if(v==null)return A
-let q=rect(as[1])
-return q?[v,q]:V
-}
-let gt=(q,rw,cl)=>rw<1||cl<1?V:rw>q[3]-q[1]+1||cl>q[2]-q[0]+1?R:cv(q[0]+cl-1,q[1]+rw-1)
-let FN={__proto__:null,
-SUM:[0,99,as=>ag(as,0)],AVERAGE:[0,99,as=>ag(as,1)],MIN:[0,99,as=>ag(as,2)],MAX:[0,99,as=>ag(as,3)],
-COUNT:[0,99,as=>{let n=0;for(let a of as){let q=rect(a);if(q){for(let v of cells(q))if(typeof v=='number')n++}else{let v=ev(a);if(typeof v=='number')n++;else if(typeof v=='boolean'||(typeof v=='string'&&!isE(tn(v))))n++}}return n}],
-IF:[2,3,as=>{let c=tb(ev(as[0]));if(isE(c))return c;return c?ev(as[1]):as.length==3?ev(as[2]):false}],
-VLOOKUP:[3,4,as=>{
-let z=vr(as);if(isE(z))return z
-let[v,q]=z,cl=we(as[2]);if(isE(cl))return cl
-let ap=as.length==4?tb(ev(as[3])):true;if(isE(ap))return ap
-if(cl<1)return V
-if(cl>q[2]-q[0]+1)return R
-let k=lk(v,cells([q[0],q[1],q[0],q[3]]),ap?1:0)
-return k<0?A:cv(q[0]+cl-1,q[1]+k)
-}],
-INDEX:[2,3,as=>{
-let q=rect(as[0]);if(!q)return V
-let rw=we(as[1]);if(isE(rw))return rw
-let cl=1
-if(as.length==3){cl=we(as[2]);if(isE(cl))return cl}
-else if(q[1]==q[3]&&q[2]>q[0]){cl=rw;rw=1}
-return gt(q,rw,cl)
-}],
-MATCH:[2,3,as=>{
-let z=vr(as);if(isE(z))return z
-let[v,q]=z,t=1
-if(as.length==3){t=we(as[2]);if(isE(t))return t;t=Math.sign(t)}
-if(q[1]!=q[3]&&q[0]!=q[2])return A
-let k=lk(v,cells(q),t)
-return k<0?A:k+1
-}],
-CONCAT:[0,99,as=>{let s='';for(let a of as){let q=rect(a);for(let v of q?cells(q):[ev(a)]){let t=tt(v);if(isE(t))return t;s+=t}}return s}],
-LEFT:[1,2,as=>side(as,true)],RIGHT:[1,2,as=>side(as,false)],
-LEN:[1,1,as=>{let t=tt(ev(as[0]));return isE(t)?t:t.length}],
-DATE:[3,3,as=>{
-let p=[]
-for(let a of as){let x=we(a);if(isE(x))return x;p.push(x)}
-if(p[0]<1900||p[0]>9999)return U
-let s=Date.UTC(p[0],p[1]-1,p[2])/864e5+25569
-return s!=s||s<61||s>2958465?U:s
-}],
-YEAR:[1,1,as=>dpart(as,0)],MONTH:[1,1,as=>dpart(as,1)],DAY:[1,1,as=>dpart(as,2)],
-}
-function ev(n){
-let k=n[0]
-if(k==0)return n[1]
-if(k==2)return n[5]?cv(n[1],n[2]):V
-if(k==3)return Q
-if(k==4){let v=ev(n[2]);if(n[1]=='+')return v;let x=tn(v);return isE(x)?x:x==0?0:-x}
-if(k==5){let x=tn(ev(n[1]));return isE(x)?x:x/100}
-if(k==7){let f=FN[n[1]];return f?(n[2].length<f[0]||n[2].length>f[1]?V:f[2](n[2])):Q}
-return bin2(n[1],ev(n[2]),ev(n[3]))
-}
-function bin2(o,a,b){
-if(o=='&'){let s=tt(a);if(isE(s))return s;let t=tt(b);return isE(t)?t:s+t}
-if('=<><=>='.includes(o)){
-if(isE(a))return a
-if(isE(b))return b
-let d=od(a,b)
-return o=='='?d==0:o=='<>'?d!=0:o=='<'?d<0:o=='>'?d>0:o=='<='?d<=0:d>=0
-}
-let x=tn(a);if(isE(x))return x
-let y=tn(b);if(isE(y))return y
-let r2=o=='+'?x+y:o=='-'?x-y:o=='*'?x*y:o=='/'?x/y:Math.pow(x,y)
-if(o=='/')return y==0?D:fin(r2)
-if(o=='^'){if(x==0&&y==0)return U;if(x==0&&y<0)return D;return Number.isNaN(r2)?U:fin(r2)}
-return fin(r2)
-}
-let fv=v=>isE(v)?v.e:typeof v=='boolean'?(v?'TRUE':'FALSE'):typeof v=='string'?JSON.stringify(v):v==null?'0':String(v)
-let out=[]
-for(let cl of fs)out.push(cl[0]+'\t'+fv(cv(cl[1],cl[2])))
-return out.length?out.join('\n')+'\n':''
-}
-let I=process.env.MAKEFUN_INPUT_DIR??'/input',O=process.env.MAKEFUN_OUTPUT_DIR??'/output'
-for(let id of F.readdirSync(I).sort()){
-F.mkdirSync(O+'/'+id,{recursive:true})
-F.writeFileSync(O+'/'+id+'/values.txt',run(F.readFileSync(I+'/'+id+'/workbook.txt','utf8')))
-}
+import{mkdirSync as mk,readdirSync as rd,readFileSync as rf,writeFileSync as wf}from'fs';
+let E=c=>({e:c}),EV=E('#VALUE!'),EN=E('#N/A'),EU=E('#NUM!'),ED=E('#DIV/0!'),ER=E('#REF!'),EM=E('#NAME?'),bad=v=>v&&typeof v.e=='string',TRE=/(\d+(?:\.\d+)?)|("(?:[^"]|"")*")|(\$?[A-Z]\$?[1-9]\d{0,2}(?::\$?[A-Z]\$?[1-9]\d{0,2})?)(?![A-Za-z0-9_.(])|([A-Za-z_][\w.]*)|(<>|<=|>=|[-+*/^&=<>%(),])/g,CR=s=>[s.charCodeAt(0)-64,+s.slice(1)],PS,PR;let parse=src=>{PS=[];PR=[];let T=[],p=0,op=v=>T[p]&&T[p][0]==4&&T[p][1]==v;
+for(let m;m=TRE.exec(src);){if(m[1])T.push([0,+m[1]]);else if(m[2])T.push([1,m[2].slice(1,-1).replaceAll('""','"')]);else if(m[3])T.push([2,m[3].replaceAll('$','')]);else if(m[4])T.push([3,m[4].toUpperCase()]);else if(m[5])T.push([4,m[5]])}let prim=()=>{let t=T[p++];if(!t)throw 0;
+if(t[0]<2)return['l',t[1]];
+if(t[0]==2){let[a,b]=t[1].split(':'),A=CR(a),B=b?CR(b):A,d=b?['g',Math.min(A[0],B[0]),Math.min(A[1],B[1]),Math.max(A[0],B[0]),Math.max(A[1],B[1])]:['r',A[0],A[1]];(b?PR:PS).push(d);return d}
+if(t[0]==3){if(op('(')){p++;let as=[];if(!op(')')){as.push(cmp());while(op(',')){p++;as.push(cmp())}}
+if(!op(')'))throw 0;p++;return['f',t[1],as]}
+return t[1]=='TRUE'?['l',!0]:t[1]=='FALSE'?['l',!1]:['n',t[1]]}
+if(t[0]==4&&t[1]=='('){let e=cmp();if(!op(')'))throw 0;p++;return e}
+throw 0};let un=()=>{let a=op('-')||op('+')?['u',T[p++][1],un()]:prim();
+while(op('%')){p++;a=['%',a]}
+return a};let lvl=(nx,os)=>()=>{let a=nx();while(T[p]&&T[p][0]==4&&os.includes(T[p][1])){let o=T[p++][1];a=['b',o,a,nx()]}return a};
+let cmp=lvl(lvl(lvl(lvl(lvl(un,'^'),'*/'),'+-'),'&'),['=','<>','<','>','<=','>=']),t=cmp();
+if(T[p])throw 0;return t};let solve=text=>{let order=[],grid=new Map();for(let line of text.split('\n')){if(!line)continue;
+let tab=line.indexOf('\t'),ref=line.slice(0,tab),body=line.slice(tab+1);
+let[c,r]=CR(ref),fm=body[0]=='=';let cell=[ref,c,r,fm,fm?parse(body.slice(1)):null,fm?null:body[0]=="'"?body.slice(1):body=='TRUE'?!0:body=='FALSE'?!1:/^-?\d+(\.\d+)?$/.test(body)?+body:body,PS,PR];order.push(cell);grid.set(r*32+c,cell)}
+let forms=order.filter(x=>x[3]);for(let f of forms){f[8]=new Set();
+for(let s of f[6]){let g=grid.get(s[2]*32+s[1]);g&&g[3]&&f[8].add(g)}
+for(let q of f[7])for(let g of forms)if(g[1]>=q[1]&&g[1]<=q[3]&&g[2]>=q[2]&&g[2]<=q[4])f[8].add(g)}for(let f of forms){let seen=new Set(),st=[...f[8]];
+while(st.length){let x=st.pop();if(x===f){f[9]=1;break}
+if(!seen.has(x)){seen.add(x);for(let w of x[8])st.push(w)}}}
+let val=(c,r)=>{let x=grid.get(r*32+c);if(!x)return null;
+if(!x[3])return x[5];
+if(x[9])return E('#CIRC!');
+if(x[5]==null)x[5]=ev(x[4])??0;return x[5]};let fin=x=>isFinite(x)?x:EU,toNum=v=>{if(typeof v=='number')return v;if(v===null)return 0;
+if(bad(v))return v;
+if(typeof v=='boolean')return v?1:0;let m=/^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)\s*$/.exec(v);return m?m[2]?+m[1]/100:+m[1]:EV},toText=v=>{if(typeof v=='string')return v;
+if(v===null)return'';
+if(bad(v))return v;return typeof v=='boolean'?v?'TRUE':'FALSE':v==0?'0':String(Number(v.toPrecision(15)))},toBool=v=>{if(typeof v=='boolean')return v;
+if(bad(v))return v;
+if(v===null)return!1;
+if(typeof v=='number')return v!=0;let u=v.toUpperCase();return u=='TRUE'?!0:u=='FALSE'?!1:EV},tier=v=>typeof v=='number'?0:typeof v=='string'?1:2,zro=v=>typeof v=='number'?0:typeof v=='string'?'':!1,cmp2=(a,b)=>{if(a===null)a=b===null?0:zro(b);if(b===null)b=zro(a);let x=tier(a),y=tier(b);
+if(x!=y)return x<y?-1:1;
+if(x==1){a=a.toLowerCase();b=b.toLowerCase()}else{a=+a;b=+b}
+return a<b?-1:a>b?1:0},rectOf=t=>t[0]=='g'?t:t[0]=='r'?[0,t[1],t[2],t[1],t[2]]:null,cells=q=>{let out=[];for(let r=q[2];r<=q[4];r++)for(let c=q[1];c<=q[3];c++)out.push(val(c,r));return out},agg=(a,f)=>{let out=[];
+for(let x of a){let q=rectOf(x);if(q)for(let v of cells(q)){if(bad(v))return v;typeof v=='number'&&out.push(v)}else{let v=toNum(ev(x));if(bad(v))return v;out.push(v)}}
+return f(out)},look=(v,list,t)=>{let f=-1;
+for(let k=0;k<list.length;k++){let x=list[k];
+if(x===null||bad(x)||tier(x)!=tier(v))continue;
+let o=cmp2(x,v);if(t==0){if(o==0)return k}else if(t==1?o<=0:o>=0)f=k;else break}
+return f},whole=v=>bad(v)?v:Math.trunc(v),argc=(a,l,h)=>a.length>=l&&a.length<=h,side=(a,left)=>{if(!argc(a,1,2))return EV;
+let t=toText(ev(a[0]));if(bad(t))return t;
+let n=a.length==2?whole(toNum(ev(a[1]))):1;if(bad(n))return n;
+if(n<0)return EV;return left?t.slice(0,n):n==0?'':t.slice(-n)},part=(a,k)=>{if(!argc(a,1,1))return EV;
+let n=toNum(ev(a[0]));if(bad(n))return n;
+n=Math.floor(n);if(n<61||n>2958465)return EU;
+let d=new Date((n-25569)*864e5);return[d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate()][k]};let F={SUM:a=>agg(a,x=>fin(x.reduce((s,n)=>s+n,0))),AVERAGE:a=>agg(a,x=>x.length?fin(x.reduce((s,n)=>s+n,0)/x.length):ED),MIN:a=>agg(a,x=>x.reduce((m,n)=>n<m?n:m,x.length?x[0]:0)),MAX:a=>agg(a,x=>x.reduce((m,n)=>n>m?n:m,x.length?x[0]:0)),
+COUNT(a){let n=0;
+for(let x of a){let q=rectOf(x);if(q){for(let v of cells(q))typeof v=='number'&&n++}else{let v=ev(x);
+if(typeof v=='number'||typeof v=='boolean'||typeof v=='string'&&!bad(toNum(v)))n++}}
+return n},IF(a){if(!argc(a,2,3))return EV;
+let c=toBool(ev(a[0]));if(bad(c))return c;return c?ev(a[1]):a.length==3?ev(a[2]):!1},
+VLOOKUP(a){if(!argc(a,3,4))return EV;
+let v=ev(a[0]);if(bad(v))return v;
+if(v===null)return EN;
+let q=rectOf(a[1]);if(!q)return EV;
+let col=whole(toNum(ev(a[2])));if(bad(col))return col;
+let ap=a.length==4?toBool(ev(a[3])):!0;if(bad(ap))return ap;
+if(col<1)return EV;if(col>q[3]-q[1]+1)return ER;
+let k=look(v,cells([0,q[1],q[2],q[1],q[4]]),ap?1:0);return k<0?EN:val(q[1]+col-1,q[2]+k)},INDEX(a){if(!argc(a,2,3))return EV;
+let q=rectOf(a[0]);if(!q)return EV;
+let row=whole(toNum(ev(a[1])));if(bad(row))return row;
+let col=a.length==3?whole(toNum(ev(a[2]))):1;if(bad(col))return col;
+if(a.length<3&&q[2]==q[4]&&q[3]>q[1]){col=row;row=1}
+if(row<1||col<1)return EV;
+if(row>q[4]-q[2]+1||col>q[3]-q[1]+1)return ER;return val(q[1]+col-1,q[2]+row-1)},MATCH(a){if(!argc(a,2,3))return EV;
+let v=ev(a[0]);if(bad(v))return v;
+if(v===null)return EN;
+let q=rectOf(a[1]);if(!q)return EV;
+let t=a.length==3?whole(toNum(ev(a[2]))):1;if(bad(t))return t;
+t=Math.sign(t);if(q[2]!=q[4]&&q[1]!=q[3])return EN;
+let k=look(v,cells(q),t);return k<0?EN:k+1},CONCAT(a){let s='';
+for(let x of a){let q=rectOf(x);for(let v of q?cells(q):[ev(x)]){let t=toText(v);if(bad(t))return t;s+=t}}
+return s},LEFT:a=>side(a,!0),RIGHT:a=>side(a,!1),LEN(a){if(!argc(a,1,1))return EV;let t=toText(ev(a[0]));return bad(t)?t:t.length},
+DATE(a){if(!argc(a,3,3))return EV;
+let p=a.map(x=>whole(toNum(ev(x))));for(let n of p)if(bad(n))return n;
+if(p[0]<1900||p[0]>9999)return EU;
+let s=Date.UTC(p[0],p[1]-1,p[2])/864e5+25569;return s>=61&&s<=2958465?s:EU},YEAR:a=>part(a,0),MONTH:a=>part(a,1),DAY:a=>part(a,2)};
+let ev=t=>{let k=t[0];
+if(k=='l')return t[1];
+if(k=='r')return val(t[1],t[2]);
+if(k=='g')return EV;if(k=='n')return EM;
+if(k=='u'){let x=ev(t[2]);if(t[1]=='+')return x;x=toNum(x);return bad(x)?x:x==0?0:-x}
+if(k=='%'){let x=toNum(ev(t[1]));return bad(x)?x:x/100}
+if(k=='f'){let f=F[t[1]];return f?f(t[2]):EM}
+let op=t[1],a=ev(t[2]),b=ev(t[3]);
+if(op=='&'){let s=toText(a),u=toText(b);return bad(s)?s:bad(u)?u:s+u}
+if('=<><=>='.includes(op)){if(bad(a))return a;
+if(bad(b))return b;
+let o=cmp2(a,b);return op=='='?o==0:op=='<>'?o!=0:op=='<'?o<0:op=='>'?o>0:op=='<='?o<=0:o>=0}
+let x=toNum(a),y=toNum(b);
+if(bad(x))return x;
+if(bad(y))return y;
+let r={'+':fin(x+y),'-':fin(x-y),'*':fin(x*y)}[op];if(r!==void 0)return r;
+if(op=='/')return y==0?ED:fin(x/y);
+if(x==0)return y==0?EU:y<0?ED:0;
+let p=Math.pow(x,y);return p!=p?EU:fin(p)};let out=[];for(let cell of order){if(!cell[3])continue;
+let v=val(cell[1],cell[2]);out.push(cell[0]+'\t'+(bad(v)?v.e:typeof v=='boolean'?v?'TRUE':'FALSE':typeof v=='string'?JSON.stringify(v):String(v==0?0:v)))}
+return out.length?out.join('\n')+'\n':''};
+let{MAKEFUN_INPUT_DIR:IN='/input',MAKEFUN_OUTPUT_DIR:OU='/output'}=process.env;
+for(let id of rd(IN)){let d=OU+'/'+id;mk(d,{recursive:!0});wf(d+'/values.txt',solve(rf(IN+'/'+id+'/workbook.txt','utf8')))}
